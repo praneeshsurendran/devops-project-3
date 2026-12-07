@@ -17,6 +17,7 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://demo:demo@db:5432/taskdb
+      PORT: 8000
       CORS_ORIGINS: http://localhost:8080,http://localhost:5173
     depends_on:
       db:
@@ -25,7 +26,7 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "8080:80"
+      - "8080:3000"
     depends_on:
       - backend
 
