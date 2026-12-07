@@ -94,9 +94,9 @@ jobs:
         run: chmod a+rwx "${{ github.workspace }}"
 
       - name: DAST - OWASP ZAP Baseline Scan
-        uses: zaproxy/action-baseline@v0.12.0
+        uses: zaproxy/action-baseline@v0.15.0
         with:
-          target: ${{ steps.staging-url.outputs.frontend_url }}
+          target: ${{ steps.staging-url.outputs.url }}
           fail_action: false
           allow_issue_writing: false
 
