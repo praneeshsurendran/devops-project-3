@@ -7,6 +7,7 @@ import pytest
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://demo:demo@localhost:5432/taskdb")
 
 from app.db.database import Base, SessionLocal, engine  # noqa: E402
+from app.routers.health import Task  # noqa: E402,F401
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v6
@@ -32,15 +34,41 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Fetch Staging Fargate Public IP
-        id: get-ip
+      - name: Resolve Staging URL
+        id: staging-url
+        env:
+          CONFIGURED_URL: ${{ vars.STAGING_URL }}
         run: |
-          TASK_ARN=$(aws ecs list-tasks --cluster $ECS_CLUSTER --service-name $STAGING_SERVICE --desired-status RUNNING --query "taskArns[0]" --output text)
-          ENI_ID=$(aws ecs describe-tasks --cluster $ECS_CLUSTER --tasks $TASK_ARN --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value" --output text)
-          PUBLIC_IP=$(aws ec2 describe-network-interfaces --network-interface-ids $ENI_ID --query "NetworkInterfaces[0].Association.PublicIp" --output text)
-          echo "Staging Backend: http://$PUBLIC_IP:8000/health"
-          echo "Staging Frontend: http://$PUBLIC_IP:3000"
-          echo "ip=$PUBLIC_IP" >> $GITHUB_OUTPUT
+          if [ -n "$CONFIGURED_URL" ]; then
+            echo "url=${CONFIGURED_URL%/}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          TASK_ARN=$(aws ecs list-tasks \
+            --cluster "$ECS_CLUSTER" \
+            --service-name "$STAGING_SERVICE" \
+            --desired-status RUNNING \
+            --query 'taskArns[0]' \
+            --output text)
+          if [ -z "$TASK_ARN" ] || [ "$TASK_ARN" = "None" ]; then
+            echo "No running task found for ECS service $STAGING_SERVICE" >&2
+            exit 1
+          fi
+
+          ENI_ID=$(aws ecs describe-tasks \
+            --cluster "$ECS_CLUSTER" \
+            --tasks "$TASK_ARN" \
+            --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value | [0]" \
+            --output text)
+          PUBLIC_IP=$(aws ec2 describe-network-interfaces \
+            --network-interface-ids "$ENI_ID" \
+            --query 'NetworkInterfaces[0].Association.PublicIp' \
+            --output text)
+          if [ -z "$PUBLIC_IP" ] || [ "$PUBLIC_IP" = "None" ]; then
+            echo "Staging task has no public IP." >&2
+            exit 1
+          fi
+          echo "url=http://$PUBLIC_IP:8000" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python for Acceptance Tests
         uses: actions/setup-python@v5
@@ -48,32 +76,33 @@ jobs:
           python-version: '3.11'
 
       - name: Install Test Dependencies
-        run: pip install pytest httpx
+        run: pip install -r backend/requirements.txt
 
       - name: Acceptance Testing (Live Staging + RDS)
         env:
-          STAGING_URL: http://${{ steps.get-ip.outputs.ip }}:8000
+          STAGING_URL: ${{ steps.staging-url.outputs.url }}
+          PYTHONPATH: backend
         run: |
-          curl -f $STAGING_URL/health
+          curl -f "${STAGING_URL%/}/health"
           pytest tests/acceptance
 
       - name: DAST - OWASP ZAP Baseline Scan
         uses: zaproxy/action-baseline@v0.12.0
         with:
-          target: 'http://${{ steps.get-ip.outputs.ip }}:8000/health'
+          target: ${{ steps.staging-url.outputs.url }}
           fail_action: false
 
       - name: Load Testing (k6)
         uses: grafana/k6-action@v0.3.1
         env:
-          STAGING_IP: ${{ steps.get-ip.outputs.ip }}
+          BASE_URL: ${{ steps.staging-url.outputs.url }}
         with:
           filename: tests/performance/load_test.js
 
       - name: Stress Testing (k6)
         uses: grafana/k6-action@v0.3.1
         env:
-          STAGING_IP: ${{ steps.get-ip.outputs.ip }}
+          BASE_URL: ${{ steps.staging-url.outputs.url }}
         with:
           filename: tests/performance/stress_test.js
 
@@ -96,18 +125,35 @@ jobs:
       - name: Deploy to ECS Fargate Production
         run: |
           aws ecs update-service \
-            --cluster $ECS_CLUSTER \
-            --service $PROD_SERVICE \
+            --cluster "$ECS_CLUSTER" \
+            --service "$PROD_SERVICE" \
             --desired-count 1 \
             --force-new-deployment
           aws ecs wait services-stable \
-            --cluster $ECS_CLUSTER \
-            --services $PROD_SERVICE
+            --cluster "$ECS_CLUSTER" \
+            --services "$PROD_SERVICE"
 
       - name: Print Production Public URLs
         run: |
-          TASK_ARN=$(aws ecs list-tasks --cluster $ECS_CLUSTER --service-name $PROD_SERVICE --desired-status RUNNING --query "taskArns[0]" --output text)
-          ENI_ID=$(aws ecs describe-tasks --cluster $ECS_CLUSTER --tasks $TASK_ARN --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value" --output text)
-          PUBLIC_IP=$(aws ec2 describe-network-interfaces --network-interface-ids $ENI_ID --query "NetworkInterfaces[0].Association.PublicIp" --output text)
+          if [ -n "${{ vars.PROD_URL }}" ]; then
+            echo "Production URL: ${{ vars.PROD_URL }}"
+            exit 0
+          fi
+
+          TASK_ARN=$(aws ecs list-tasks \
+            --cluster "$ECS_CLUSTER" \
+            --service-name "$PROD_SERVICE" \
+            --desired-status RUNNING \
+            --query 'taskArns[0]' \
+            --output text)
+          ENI_ID=$(aws ecs describe-tasks \
+            --cluster "$ECS_CLUSTER" \
+            --tasks "$TASK_ARN" \
+            --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value | [0]" \
+            --output text)
+          PUBLIC_IP=$(aws ec2 describe-network-interfaces \
+            --network-interface-ids "$ENI_ID" \
+            --query 'NetworkInterfaces[0].Association.PublicIp' \
+            --output text)
           echo "Production Backend: http://$PUBLIC_IP:8000/health"
           echo "Production Frontend: http://$PUBLIC_IP:3000"

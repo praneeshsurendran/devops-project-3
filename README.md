@@ -51,17 +51,20 @@ The integration tests use and clear the configured database. Use a disposable da
 
 ## GitHub Actions / AWS setup
 
-CI runs unit and Postgres integration tests, builds the frontend, runs Bandit SAST, and on `main` can push backend/frontend images to ECR and redeploy ECS staging services. CD runs staging acceptance, OWASP ZAP baseline DAST, and k6 load/stress checks. A manually dispatched CD workflow can promote a SHA-tagged pair of images to the `prod` tag and redeploy production ECS services after those checks pass. Protect the GitHub `production` environment with required reviewers to gate the release.
+CI runs unit and Postgres integration tests, builds and scans both container images, runs Bandit and SonarQube checks, then pushes images to ECR and redeploys the ECS staging service on `main`. CD runs staging acceptance, OWASP ZAP baseline DAST, and k6 load/stress checks after a successful CI run. A manual CD dispatch runs the checks and can redeploy production. Protect the GitHub `production` environment with required reviewers to gate the release.
 
-Configure these GitHub repository variables to enable deployments:
+Configure these GitHub Actions secrets:
 
-- `AWS_ROLE_TO_ASSUME`, `AWS_REGION`
-- `BACKEND_ECR_REPOSITORY`, `FRONTEND_ECR_REPOSITORY`
-- `ECS_CLUSTER`, `STAGING_BACKEND_SERVICE`, `STAGING_FRONTEND_SERVICE`
-- `STAGING_URL` (public staging frontend/API origin)
-- `PROD_BACKEND_SERVICE`, `PROD_FRONTEND_SERVICE`
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` for ECR/ECS deployment permissions
+- `SONAR_TOKEN`, `SONAR_HOST_URL` for SonarQube scan and quality-gate steps
 
-The AWS role needs GitHub OIDC trust and permission to push/pull the two ECR repositories and update the named ECS services. Configure each ECS task definition to use its environment's image tags (`staging` or `prod`), and inject `DATABASE_URL` from AWS Secrets Manager. Both services should use the same public ALB hostname for the frontend and API routes. `workflow_dispatch` accepts the immutable commit SHA tag to promote.
+Configure this repository variable if you have a public ALB URL (otherwise CD resolves the running staging task's public IP):
+
+- `STAGING_URL` (public ALB origin, such as `https://staging.example.com`); optional when the staging task has a public IP
+
+`PROD_URL` is optional and only controls the URL printed after a production deploy.
+
+The current workflows use region `ap-southeast-2`, ECR repositories `devops-project-backend` and `devops-project-frontend`, ECS cluster `devops-project-cluster`, and services `staging-service` and `prod-service`. Create those resources before enabling the pipeline. Configure each task definition to use the matching ECR `:latest` images and inject `DATABASE_URL` from AWS Secrets Manager. Each task should run both containers in one Fargate task, expose backend port 8000 and frontend port 80, and set the frontend container's `BACKEND_UPSTREAM` to `http://127.0.0.1:8000`. The Docker Compose default remains `http://backend:8000`. Fargate containers in the same task share a network namespace, so Nginx can proxy API requests to the backend over localhost. With no `STAGING_URL`, the CD workflow needs the staging task assigned a public IP and its security group must allow runner traffic on port 80; using a public ALB URL is more stable. The production deploy job only runs on manual `workflow_dispatch`; protect the GitHub `production` environment with required reviewers for an additional approval gate.
 
 ## Project layout
 

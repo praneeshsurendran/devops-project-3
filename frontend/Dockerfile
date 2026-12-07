@@ -7,6 +7,8 @@ COPY src ./src
 RUN npm run build
 
 FROM nginx:1.27-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+ENV BACKEND_UPSTREAM=http://backend:8000 \
+    NGINX_ENVSUBST_FILTER=^BACKEND_UPSTREAM$
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 3000
+EXPOSE 80

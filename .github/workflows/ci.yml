@@ -6,8 +6,8 @@ on:
 
 env:
   AWS_REGION: ap-southeast-2
-  ECR_BACKEND_REPO: devops-demo-app
-  ECR_FRONTEND_REPO: devops-demo-frontend
+  ECR_BACKEND_REPO: devops-project-backend
+  ECR_FRONTEND_REPO: devops-project-frontend
   ECS_CLUSTER: devops-project-cluster
   STAGING_SERVICE: staging-service
 
